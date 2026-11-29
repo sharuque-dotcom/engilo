@@ -65,6 +65,10 @@ jobs:
           path: pipeline-main
           sparse-checkout: content/malayalam
       - run: echo "PIPELINE_DEFAULT_BRANCH=$(git -C pipeline-main rev-parse --abbrev-ref HEAD)" >> "$GITHUB_ENV"
+      - name: Git identity for bot commits (git pull --rebase needs one)
+        run: |
+          git config --global user.name engilo-bot
+          git config --global user.email engilo-bot@users.noreply.github.com
       - uses: actions/setup-node@v4
         with:
           node-version: 22
