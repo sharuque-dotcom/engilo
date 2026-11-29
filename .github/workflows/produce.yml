@@ -1,0 +1,94 @@
+# Voice, backdrops, full render, cover and review issue for Engilo Shorts. No Claude tokens.
+# Started by the pipeline repo (.github/workflows/engilo-dispatch.yml) whenever an episode folder is pushed,
+# or by hand from the Actions tab (Run workflow -> branch name).
+name: Produce Short
+on:
+  repository_dispatch:
+    types: [pipeline-push]
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Pipeline (youtube-animation) branch with the episode
+        required: true
+      episode:
+        description: Only this episode folder, e.g. episodes/ml-porotta (optional)
+        required: false
+permissions:
+  contents: write
+  issues: write
+concurrency:
+  group: produce-${{ github.event.client_payload.branch || inputs.branch }}
+  cancel-in-progress: false
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    env:
+      EPISODE_BRANCH: ${{ github.event.client_payload.branch || inputs.branch }}
+      EPISODE: ${{ inputs.episode }}
+      EPISODE_REPO_DIR: episode-src
+      PIPELINE_DIR: pipeline-main
+      ENGILO_DIR: .
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Engilo repo (without the old videos)
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/
+            /automation/
+            /meta/
+            /README.md
+      - name: Episode branch of the pipeline
+        uses: actions/checkout@v4
+        with:
+          repository: sharuque-dotcom/youtube-animation
+          ref: ${{ env.EPISODE_BRANCH }}
+          token: ${{ secrets.ENGILO_BOT_TOKEN }}
+          path: episode-src
+          sparse-checkout: |
+            pipeline
+            episodes
+            content/music
+            content/assets
+      - name: Queue (pipeline default branch)
+        uses: actions/checkout@v4
+        with:
+          repository: sharuque-dotcom/youtube-animation
+          token: ${{ secrets.ENGILO_BOT_TOKEN }}
+          path: pipeline-main
+          sparse-checkout: content/malayalam
+      - run: echo "PIPELINE_DEFAULT_BRANCH=$(git -C pipeline-main rev-parse --abbrev-ref HEAD)" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: ffmpeg, Playwright Chromium, three.js
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-noto-color-emoji >/dev/null
+          cd episode-src && npm i --no-save --no-audit --no-fund playwright@1.63.0 three@0.170.0 && npx playwright install --with-deps chromium
+      - name: Cache 3D assets
+        uses: actions/cache@v4
+        with:
+          path: |
+            episode-src/content/assets/polyhaven
+            episode-src/content/assets/kenney/*/glb
+          key: cc0-assets-${{ hashFiles('episode-src/content/assets/manifest.json') }}
+      - name: Produce
+        run: node automation/produce.mjs
+      - name: Keep the render for 7 days
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ github.run_id }}
+          path: |
+            episode-src/build/*/video.mp4
+            episode-src/build/*/cover.jpg
+            episode-src/build/*/stills/*.jpg
+          retention-days: 7
+          if-no-files-found: ignore

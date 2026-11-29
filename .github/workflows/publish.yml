@@ -1,0 +1,68 @@
+# Schedules approved Shorts on YouTube and checks each day's Short is live. No Claude tokens.
+#   09:00 and 14:00 Dubai: upload every APPROVED queue row as private with publish_at = its 6 pm Dubai slot, set the cover
+#   18:30 Dubai: today's Short must be public; re-set its cover, post the question comment, mark it PUBLISHED.
+# Anything wrong opens an issue in this repo (GitHub notifies the owner).
+name: Publish Shorts
+on:
+  schedule:
+    - cron: '0 5 * * *'
+    - cron: '0 10 * * *'
+    - cron: '30 14 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: schedule or check
+        default: schedule
+      dry_run:
+        description: Print only, change nothing (true/false)
+        default: 'false'
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        default: schedule
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PIPELINE_DIR: pipeline-main
+      ENGILO_DIR: .
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ZAPIER_MCP_URL: ${{ secrets.ZAPIER_MCP_URL }}
+      ZAPIER_MCP_TOKEN: ${{ secrets.ZAPIER_MCP_TOKEN }}
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      DRY_RUN: ${{ inputs.dry_run == 'true' && '1' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/
+            /automation/
+            /meta/
+      - uses: actions/checkout@v4
+        with:
+          repository: sharuque-dotcom/youtube-animation
+          token: ${{ secrets.ENGILO_BOT_TOKEN }}
+          path: pipeline-main
+          fetch-depth: 1
+          sparse-checkout: content/malayalam
+      - run: echo "PIPELINE_DEFAULT_BRANCH=$(git -C pipeline-main rev-parse --abbrev-ref HEAD)" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Publish
+        run: |
+          MODE="${{ inputs.mode }}"
+          if [ -z "$MODE" ]; then [ "${{ github.event.schedule }}" = "30 14 * * *" ] && MODE=check || MODE=schedule; fi
+          node automation/publish.mjs "$MODE"
