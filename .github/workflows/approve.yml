@@ -1,0 +1,59 @@
+# The owner comments "approve" on a review issue -> the Short gets the next free 6 pm Dubai slot and is scheduled.
+name: Approve Short
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+  issues: write
+jobs:
+  approve:
+    if: >-
+      github.event.comment.user.login == github.repository_owner &&
+      contains(github.event.issue.labels.*.name, 'review') &&
+      github.event.issue.state == 'open'
+    runs-on: ubuntu-latest
+    outputs:
+      ok: ${{ steps.go.outputs.ok }}
+    env:
+      PIPELINE_DIR: pipeline-main
+      ENGILO_DIR: .
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      BODY: ${{ github.event.comment.body }}
+    steps:
+      - id: words
+        run: |
+          if printf '%s' "$BODY" | head -c 40 | grep -qiE '^[[:space:]]*(approve|approved|ok|okay|yes|go|publish|👍|✅)'; then echo "yes=1" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.words.outputs.yes
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/
+            /automation/
+      - if: steps.words.outputs.yes
+        uses: actions/checkout@v4
+        with:
+          repository: sharuque-dotcom/youtube-animation
+          token: ${{ secrets.ENGILO_BOT_TOKEN }}
+          path: pipeline-main
+          sparse-checkout: content/malayalam
+      - if: steps.words.outputs.yes
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: go
+        if: steps.words.outputs.yes
+        run: |
+          echo "PIPELINE_DEFAULT_BRANCH=$(git -C pipeline-main rev-parse --abbrev-ref HEAD)" >> "$GITHUB_ENV"
+          export PIPELINE_DEFAULT_BRANCH=$(git -C pipeline-main rev-parse --abbrev-ref HEAD)
+          node automation/approve.mjs && echo "ok=1" >> "$GITHUB_OUTPUT"
+  schedule:
+    needs: approve
+    if: needs.approve.outputs.ok
+    uses: ./.github/workflows/publish.yml
+    with:
+      mode: schedule
+    secrets: inherit
