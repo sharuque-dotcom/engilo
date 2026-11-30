@@ -1,0 +1,12 @@
+// Uploads a finished long-form video to YouTube as a scheduled (private + publish_at) video. Not part of the Shorts
+// queue. Env: VIDEO_URL (public URL of the mp4, e.g. a release asset), META (path to the episode's youtube.json),
+// PUBLISH_AT (ISO time; falls back to youtube.json publishAt).
+import { readFileSync } from 'node:fs';
+import * as YT from './youtube.mjs';
+import { log } from './lib.mjs';
+const meta = JSON.parse(readFileSync(process.env.META, 'utf8'));
+const publishAt = process.env.PUBLISH_AT || meta.publishAt;
+if (!publishAt || new Date(publishAt) < new Date(Date.now() + 15 * 60e3)) throw new Error(`publish time ${publishAt} is missing or too soon`);
+await YT.connect();
+const id = await YT.upload({ videoUrl: process.env.VIDEO_URL, meta, publishAt });
+log(`Uploaded https://youtu.be/${id} (private, goes public ${publishAt})`);

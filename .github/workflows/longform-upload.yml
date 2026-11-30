@@ -1,0 +1,61 @@
+# Schedules a finished long-form video on YouTube (private + publish time). Takes the mp4 from a "Render long-form"
+# or "Remix long-form sound" run, puts it on a GitHub release (public URL for Zapier), then uploads through Zapier.
+# Never touches the Shorts queue. No Claude tokens.
+name: Schedule long-form
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Pipeline (youtube-animation) branch with the episode
+        required: true
+      episode:
+        description: Episode folder (holds youtube.json), e.g. episodes/ml-travancore-long
+        required: true
+      run_id:
+        description: Run id whose longform-video artifact is the final video
+        required: true
+      publish_at:
+        description: Go-public time, ISO UTC (empty = publishAt in youtube.json)
+        required: false
+permissions:
+  contents: write
+  actions: read
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    env:
+      ZAPIER_MCP_URL: ${{ secrets.ZAPIER_MCP_URL }}
+      ZAPIER_MCP_TOKEN: ${{ secrets.ZAPIER_MCP_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            /automation/
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: sharuque-dotcom/youtube-animation
+          ref: ${{ inputs.branch }}
+          token: ${{ secrets.ENGILO_BOT_TOKEN }}
+          path: pipeline
+          sparse-checkout: ${{ inputs.episode }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: longform-video
+          path: video
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Release asset (public URL)
+        run: |
+          F=$(ls video/*.mp4 | head -1); TAG="longform-$(basename '${{ inputs.episode }}')-${{ inputs.run_id }}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" "$F" --title "$TAG" --notes "Long-form video file for the YouTube upload."
+          echo "VIDEO_URL=https://github.com/${{ github.repository }}/releases/download/$TAG/$(basename "$F")" >> "$GITHUB_ENV"
+      - name: Upload and schedule
+        env:
+          META: pipeline/${{ inputs.episode }}/youtube.json
+          PUBLISH_AT: ${{ inputs.publish_at }}
+        run: node automation/longform-upload.mjs
