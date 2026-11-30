@@ -1,0 +1,55 @@
+# Re-mix only the sound of a finished long-form render (e.g. music level change). Takes the picture from an
+# earlier "Render long-form" run's longform-video artifact, so nothing renders again. No Claude tokens.
+name: Remix long-form sound
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Pipeline (youtube-animation) branch with the episode
+        required: true
+      episode:
+        description: Episode folder, e.g. episodes/ml-travancore-long
+        required: true
+      run_id:
+        description: Run id of the "Render long-form" run that made the picture
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  remix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: sharuque-dotcom/youtube-animation
+          ref: ${{ inputs.branch }}
+          token: ${{ secrets.ENGILO_BOT_TOKEN }}
+          sparse-checkout: |
+            pipeline
+            episodes
+            content/music
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          name: longform-video
+          path: prev
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Remix sound
+        run: |
+          EP='${{ inputs.episode }}'; B="build/$(basename "$EP")"
+          python3 pipeline/tts.py "$EP"
+          cp prev/*.mp4 "$B/video.mp4"
+          npm i --no-save --no-audit --no-fund playwright@1.63.0 >/dev/null
+          node pipeline/render.mjs "$EP" --remix
+          ffprobe -v error -show_entries format=duration -of csv=p=0 "$B/video.mp4"
+          mkdir -p final && cp "$B/video.mp4" "final/$(basename "$EP").mp4"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: longform-video
+          path: final/*.mp4
+          retention-days: 30
