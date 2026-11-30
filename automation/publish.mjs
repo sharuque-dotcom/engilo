@@ -35,6 +35,8 @@ async function uploadRow(row, publishAt) {
 }
 
 async function schedule() {
+  if (!q.rows.some((r) => r.kind === 'APPROVED')) return say('No APPROVED rows to schedule.');
+  if (!DRY) await YT.connect(); // a bad secret stops here, before any row is locked
   for (const row of q.rows.filter((r) => r.kind === 'APPROVED')) {
     if (!row.date) { problems.push(`Row ${row.order} is APPROVED but has no "publish <day> <Mon>" date.`); continue; }
     const slot = new Date(row.date.getTime() + L.SLOT_UTC_HOUR * 3600e3);
@@ -48,7 +50,11 @@ async function schedule() {
         : `SCHEDULED on YouTube (${r.id}, private until ${d} 6 pm Dubai, cover ${r.cover ? 'set' : 'PENDING'}; uploaded ${L.fmtDay(today)} by GitHub Actions): publish ${d} 6 pm Dubai`);
       if (late && !DRY) logPublished(row, r.id, 'posted late by GitHub Actions');
       save(`Queue row ${row.order}: ${late ? 'published' : 'scheduled'} (${r.id})`);
-    } catch (e) { problems.push(`Row ${row.order} (${row.file}) upload failed: ${e.message.slice(0, 400)}`); }
+    } catch (e) {
+      // the upload never started (or Zapier refused it): unlock the row so the next run tries again
+      if (e.safeToRetry && /UPLOADING/.test(row.kind)) { L.setStatus(q, row, `APPROVED: publish ${L.fmtDay(row.date)} 6 pm Dubai`); save(`Queue row ${row.order}: upload failed, back to APPROVED`); }
+      problems.push(`Row ${row.order} (${row.file}) upload failed${e.safeToRetry ? ' (row unlocked, will retry)' : ' (row left UPLOADING: check YouTube Studio before retrying)'}: ${YT.redact(e.message).slice(0, 400)}`);
+    }
   }
 }
 
@@ -58,6 +64,7 @@ function logPublished(row, id, note) {
 }
 
 async function check() {
+  if (!DRY) await YT.connect();
   const due = q.rows.filter((r) => L.sameDay(r.date, today) && !/PUBLISHED/.test(r.kind));
   const done = q.rows.filter((r) => L.sameDay(r.date, today) && /PUBLISHED/.test(r.kind));
   if (!due.length && !done.length) problems.push(`No Short is queued for today (${L.fmtDay(today)}).`);
@@ -87,10 +94,11 @@ async function check() {
   }
 }
 
-await (mode === 'check' ? check() : schedule());
+try { await (mode === 'check' ? check() : schedule()); } catch (e) { problems.push(`${YT.redact(e.message).slice(0, 500)}. Nothing was uploaded and no row was changed. Fix: engilo → Settings → Secrets → Actions → ZAPIER_MCP_URL (see actions-setup.md).`); }
 if (problems.length) {
-  console.log('\nPROBLEMS:\n- ' + problems.join('\n- '));
+  console.log('\nPROBLEMS:\n- ' + problems.map(YT.redact).join('\n- '));
+  problems.forEach((p, i) => { problems[i] = YT.redact(p); });
   if (!DRY && process.env.GITHUB_TOKEN) await L.openIssue(`Publishing needs attention (${L.fmtDay(today)})`,
     `The ${mode} run found:\n\n- ${problems.join('\n- ')}\n\nRun log: ${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`, ['publish']);
-  if (mode === 'check' && problems.some((p) => /NOT confirmed live|No Short/.test(p))) process.exitCode = 1;
+  if (mode === 'check' && problems.some((p) => /NOT confirmed live|No Short|Could not connect/.test(p))) process.exitCode = 1;
 }
