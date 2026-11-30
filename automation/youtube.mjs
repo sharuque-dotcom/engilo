@@ -14,33 +14,55 @@ export const ready = () => !!backend;
 const CHANNEL = 'UCqIf5JWztv5T1CSNQMGBa_A';
 
 // ---------------- Zapier MCP ----------------
-let zs = null; // { session, tools }
-async function rpc(method, params, id = Math.floor(Math.random() * 1e9)) {
+// ZAPIER_MCP_URL may hold either the full server URL or just the API key Zapier shows (base64 "server-id:secret").
+// For a key, the standard endpoint is tried with it as a Bearer token, then the older URL form with the key inside.
+const SECRETS = [E.ZAPIER_MCP_URL, E.ZAPIER_MCP_TOKEN, E.YT_CLIENT_SECRET, E.YT_REFRESH_TOKEN].filter((x) => x && x.trim().length > 8)
+  .flatMap((x) => [x, x.trim(), encodeURIComponent(x.trim())]).sort((a, b) => b.length - a.length);
+export const redact = (msg) => SECRETS.reduce((m, x) => m.split(x).join('***'), String(msg));
+const raw = (E.ZAPIER_MCP_URL || '').trim();
+const endpoints = /^https?:\/\//i.test(raw)
+  ? [{ url: raw, token: E.ZAPIER_MCP_TOKEN }]
+  : raw ? [{ url: 'https://mcp.zapier.com/api/mcp/mcp', token: raw }, { url: `https://mcp.zapier.com/api/mcp/s/${encodeURIComponent(raw)}/mcp`, token: E.ZAPIER_MCP_TOKEN }] : [];
+let zs = null; // { url, token, session, tools }
+async function rpc(method, params, ep = zs, id = Math.floor(Math.random() * 1e9)) {
   const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
-  if (E.ZAPIER_MCP_TOKEN) headers.authorization = `Bearer ${E.ZAPIER_MCP_TOKEN}`;
-  if (zs?.session) headers['mcp-session-id'] = zs.session;
-  const r = await fetch(E.ZAPIER_MCP_URL, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id, method, params }) });
+  if (ep.token) headers.authorization = `Bearer ${ep.token}`;
+  if (ep.session) headers['mcp-session-id'] = ep.session;
+  const body = JSON.stringify(id == null ? { jsonrpc: '2.0', method, params } : { jsonrpc: '2.0', id, method, params });
+  let r; try { r = await fetch(ep.url, { method: 'POST', headers, body }); } catch (e) { throw new Error(redact(`Zapier MCP ${method}: ${e.message}`)); }
   const session = r.headers.get('mcp-session-id');
   const text = await r.text();
-  if (!r.ok) throw new Error(`Zapier MCP ${method}: HTTP ${r.status} ${text.slice(0, 300)}`);
+  if (!r.ok) throw new Error(redact(`Zapier MCP ${method}: HTTP ${r.status} ${text.slice(0, 300)}`));
+  if (id == null) return {};
   // Streamable HTTP answers either with JSON or with server-sent events; take the message that carries our id.
   const msgs = (r.headers.get('content-type') || '').includes('event-stream')
     ? text.split('\n').filter((l) => l.startsWith('data:')).map((l) => { try { return JSON.parse(l.slice(5)); } catch { return null; } }).filter(Boolean)
     : text ? [JSON.parse(text)] : [];
   const msg = msgs.find((m) => m.id === id) || msgs[msgs.length - 1] || {};
-  if (msg.error) throw new Error(`Zapier MCP ${method}: ${JSON.stringify(msg.error).slice(0, 300)}`);
+  if (msg.error) throw new Error(redact(`Zapier MCP ${method}: ${JSON.stringify(msg.error).slice(0, 300)}`));
   return { result: msg.result, session };
 }
-async function zapier() {
-  if (zs) return zs;
-  const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'engilo-actions', version: '1.0' } });
-  zs = { session: init.session };
-  try { await fetch(E.ZAPIER_MCP_URL, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(zs.session ? { 'mcp-session-id': zs.session } : {}), ...(E.ZAPIER_MCP_TOKEN ? { authorization: `Bearer ${E.ZAPIER_MCP_TOKEN}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) }); } catch {}
-  const list = await rpc('tools/list', {});
-  zs.tools = list.result?.tools || [];
-  log('Zapier tools:', zs.tools.map((t) => t.name).join(', '));
-  return zs;
+// Opens the Zapier connection (call before touching the queue, so a bad secret never locks a row).
+export async function connect() {
+  if (backend !== 'zapier' || zs) return;
+  if (!endpoints.length) throw new Error('ZAPIER_MCP_URL secret is empty');
+  const errs = [];
+  for (const ep of endpoints) {
+    try {
+      const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'engilo-actions', version: '1.0' } }, ep);
+      const z = { ...ep, session: init.session };
+      try { await rpc('notifications/initialized', {}, z, null); } catch {}
+      const list = await rpc('tools/list', {}, z);
+      z.tools = list.result?.tools || [];
+      if (!z.tools.length) throw new Error('the server lists no tools');
+      zs = z;
+      log(`Zapier connected (${ep.url.includes('/s/') ? 'key in URL' : ep.token ? 'key as Bearer token' : 'server URL'}); tools:`, z.tools.map((t) => t.name).join(', '));
+      return;
+    } catch (e) { errs.push(redact(e.message)); }
+  }
+  throw new Error(`Could not connect to Zapier MCP with the ZAPIER_MCP_URL secret (${errs.join(' | ')})`);
 }
+async function zapier() { await connect(); return zs; }
 // Calls one Zapier YouTube action. Works with both kinds of Zapier MCP server: the meta-tool kind
 // (execute_zapier_write_action / execute_zapier_read_action) and the one-tool-per-action kind (youtube_upload_video ...).
 async function zap(kind, action, toolName, params) {
@@ -55,7 +77,8 @@ async function zap(kind, action, toolName, params) {
   }
   const { result } = await rpc('tools/call', { name, arguments: args });
   const text = (result?.content || []).map((c) => c.text || '').join('\n');
-  if (result?.isError) throw new Error(`Zapier ${action}: ${text.slice(0, 500)}`);
+  // Zapier reported the action failed, so nothing was created and the row can safely be tried again
+  if (result?.isError) { const e = new Error(redact(`Zapier ${action}: ${text.slice(0, 500)}`)); e.safeToRetry = true; throw e; }
   let data; try { data = JSON.parse(text); } catch { data = text; }
   return data;
 }
