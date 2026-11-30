@@ -1,0 +1,106 @@
+# Long-form (16:9) render for Engilo. Never touches the Shorts queue, covers or review issues.
+# Pictures render in parallel chunks (--from/--until), get joined, then the full sound is mixed once (--remix).
+# Start: Actions tab -> Render long-form -> Run workflow (branch + episode folder). No Claude tokens.
+name: Render long-form
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Pipeline (youtube-animation) branch with the episode
+        required: true
+      episode:
+        description: Episode folder, e.g. episodes/ml-travancore-long
+        required: true
+      parts:
+        description: Number of parallel chunks
+        required: false
+        default: '8'
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      idx: ${{ steps.p.outputs.idx }}
+    steps:
+      - id: p
+        run: echo "idx=$(python3 -c "import json;print(json.dumps(list(range(int('${{ inputs.parts }}')))))")" >> "$GITHUB_OUTPUT"
+  chunk:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      matrix:
+        i: ${{ fromJSON(needs.plan.outputs.idx) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: sharuque-dotcom/youtube-animation
+          ref: ${{ inputs.branch }}
+          token: ${{ secrets.ENGILO_BOT_TOKEN }}
+          sparse-checkout: |
+            pipeline
+            episodes
+            content/music
+            content/assets
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: ffmpeg, fonts, Playwright Chromium, three.js
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-noto-color-emoji >/dev/null
+          npm i --no-save --no-audit --no-fund playwright@1.63.0 three@0.170.0 && npx playwright install --with-deps chromium
+      - name: Render chunk ${{ matrix.i }}
+        run: |
+          EP='${{ inputs.episode }}'; N='${{ inputs.parts }}'; I='${{ matrix.i }}'
+          python3 pipeline/tts.py "$EP"
+          B="build/$(basename "$EP")"
+          D=$(python3 -c "import json;print(json.load(open('$B/timeline.json'))['duration'])")
+          read A Z < <(python3 -c "d=$D;n=$N;i=$I;s=d/n;print(round(i*s,3), round(d if i==n-1 else (i+1)*s,3))")
+          ARGS=(--until "$Z" --workers 3); [ "$I" != 0 ] && ARGS+=(--from "$A")
+          node pipeline/render.mjs "$EP" "${ARGS[@]}"
+          mkdir -p out && mv "$B"/video*.mp4 "out/part-$(printf %02d "$I").mp4"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.i }}
+          path: out/*.mp4
+          retention-days: 2
+  join:
+    needs: chunk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: sharuque-dotcom/youtube-animation
+          ref: ${{ inputs.branch }}
+          token: ${{ secrets.ENGILO_BOT_TOKEN }}
+          sparse-checkout: |
+            pipeline
+            episodes
+            content/music
+            content/assets
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: parts
+          merge-multiple: true
+      - name: Join pictures, mix full sound
+        run: |
+          EP='${{ inputs.episode }}'; B="build/$(basename "$EP")"
+          python3 pipeline/tts.py "$EP"
+          ls parts/*.mp4 | sort | sed "s|^|file '$PWD/|;s|$|'|" > list.txt
+          ffmpeg -y -loglevel error -f concat -safe 0 -i list.txt -an -c:v copy "$B/video.mp4"
+          npm i --no-save --no-audit --no-fund playwright@1.63.0 >/dev/null
+          node pipeline/render.mjs "$EP" --remix
+          ffprobe -v error -show_entries format=duration -of csv=p=0 "$B/video.mp4"
+          mkdir -p final && cp "$B/video.mp4" "final/$(basename "$EP").mp4"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: longform-video
+          path: final/*.mp4
+          retention-days: 30
