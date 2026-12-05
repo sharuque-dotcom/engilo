@@ -69,7 +69,7 @@ async function zap(kind, action, toolName, params) {
   const z = await zapier();
   const meta = z.tools.find((t) => t.name === (kind === 'read' ? 'execute_zapier_read_action' : 'execute_zapier_write_action'));
   let name, args;
-  if (meta) { name = meta.name; args = { selected_api: 'YouTubeV4CLIAPI', action, params }; } else {
+  if (meta) { name = meta.name; args = { selected_api: 'YouTubeV4CLIAPI', action, tool_name: toolName, params }; } /* tool_name: _zap_raw_request is both a GET and a mutating tool */ else {
     const t = z.tools.find((x) => x.name === toolName) || z.tools.find((x) => x.name.endsWith(toolName.replace(/^youtube_/, '')) && /youtube/i.test(x.name));
     if (!t) throw new Error(`Zapier MCP server has no ${toolName} tool. Add the YouTube action "${action}" to the server in Zapier.`);
     name = t.name; args = { ...params };
@@ -117,7 +117,7 @@ export async function upload({ videoUrl, videoFile, meta, publishAt, coverUrl })
       category_id: '27', made_for_kids: 'false', default_language: 'ml', default_audio_language: 'ml', notify_subscribers: 'true', embeddable: 'true', license: 'youtube' };
     if (publishAt) params.publish_at = publishAt;
     const res = await zap('write', 'upload_video', 'youtube_upload_video', params);
-    const id = find(res, (o) => (typeof o.id === 'string' && /^[\w-]{11}$/.test(o.id) ? o.id : typeof o.video_id === 'string' ? o.video_id : undefined));
+    const id = find(res, (o) => (typeof o.id === 'string' && /^[\w-]{11}$/.test(o.id) ? o.id : typeof o.video_id === 'string' ? o.video_id : typeof o.videoId === 'string' ? o.videoId : undefined));
     if (!id) throw new Error('Upload returned no video id: ' + JSON.stringify(res).slice(0, 500));
     return id;
   }
@@ -149,6 +149,21 @@ export async function getVideo(videoId) {
   const v = d.items?.[0]; if (!v) return null;
   return { id: v.id, privacy: v.status?.privacyStatus, publishAt: v.status?.publishAt, uploadStatus: v.status?.uploadStatus, title: v.snippet?.title };
 }
+
+// Every video on the channel, private and scheduled ones included: [{ id, title }]
+export async function listMine() {
+  const url = 'https://www.googleapis.com/youtube/v3/search';
+  const qs = { part: 'snippet', forMine: 'true', type: 'video', order: 'date', maxResults: '50' };
+  let d;
+  if (backend === 'zapier') {
+    const res = await zap('read', '_zap_raw_request', 'youtube_make_api_get_request', { url, querystring: qs, fail_on_errors: 'true' });
+    d = find(res, (o) => (Array.isArray(o.items) ? o : undefined));
+    if (!d) throw new Error('Channel video list came back empty or unreadable');
+  } else d = await gapi('GET', `${url}?${new URLSearchParams(qs)}`);
+  return (d.items || []).map((v) => ({ id: v.id?.videoId, title: v.snippet?.title }));
+}
+const norm = (t) => String(t || '').normalize('NFC').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim();
+export const sameTitle = (a, b) => norm(a) === norm(b);
 
 export async function postComment(videoId, text) {
   const body = { snippet: { videoId, channelId: CHANNEL, topLevelComment: { snippet: { textOriginal: text } } } };

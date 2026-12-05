@@ -25,6 +25,9 @@ async function uploadRow(row, publishAt) {
   if (!(await L.urlOk(u.video))) throw new Error(`${row.file} is not on engilo main (HTTP check failed)`);
   if (u.cover && !(await L.urlOk(u.cover))) { problems.push(`Cover ${row.cover} is missing on engilo; uploaded without it.`); u.cover = ''; }
   if (DRY) { say(`would upload row ${row.order} "${meta.title}" ${publishAt ? 'private until ' + publishAt : 'public now'}`); return { id: 'DRYRUN00000', cover: !!u.cover }; }
+  // never double-post: if this title is already on the channel (public, private or scheduled), stop and report
+  const twin = (await YT.listMine()).find((v) => YT.sameTitle(v.title, meta.title));
+  if (twin) { const e = new Error(`"${meta.title}" is already on the channel as ${twin.id}; not uploading it again. Put that id in the queue row.`); e.safeToRetry = false; e.duplicate = twin.id; throw e; }
   // lock the row first so the Claude task (or a second run) can't upload it too
   L.setStatus(q, row, `UPLOADING by GitHub Actions ${now.toISOString().slice(0, 16)}Z: publish ${L.fmtDay(row.date || today)} 6 pm Dubai`); save(`Queue row ${row.order}: uploading`);
   const id = await YT.upload({ videoUrl: u.video, meta, publishAt });
@@ -40,8 +43,13 @@ async function schedule() {
   for (const row of q.rows.filter((r) => r.kind === 'APPROVED')) {
     if (!row.date) { problems.push(`Row ${row.order} is APPROVED but has no "publish <day> <Mon>" date.`); continue; }
     const slot = new Date(row.date.getTime() + L.SLOT_UTC_HOUR * 3600e3);
-    const late = slot.getTime() - now.getTime() < 15 * 60e3; // too close to (or past) 6 pm: go public right away
-    if (row.date < today) problems.push(`Row ${row.order} was due ${L.fmtDay(row.date)} and never went up; posting it now.`);
+    const late = slot.getTime() - now.getTime() < 15 * 60e3; // too close to (or past) 6 pm
+    // Owner (5 Dec): posts only go out at 6 pm Dubai. A late row may go public only on its own day between 6 pm and 10 pm Dubai;
+    // any other time it waits and an issue is opened (GitHub runs scheduled jobs hours late, which caused 2 am / 4 pm posts).
+    if (late && !(L.sameDay(row.date, today) && now.getTime() < slot.getTime() + 4 * 3600e3)) {
+      problems.push(`Row ${row.order} (${L.fmtDay(row.date)} slot) is APPROVED but its 6 pm Dubai slot has passed; not posting at a random time. Give it a new date in queue.md.`);
+      continue;
+    }
     try {
       const r = await uploadRow(row, late ? null : L.slotISO(row.date));
       const d = L.fmtDay(row.date);
@@ -64,6 +72,9 @@ function logPublished(row, id, note) {
 }
 
 async function check() {
+  // GitHub fires scheduled runs up to hours late. Only act between 6:05 pm and midnight Dubai of the slot day.
+  const slotToday = today.getTime() + L.SLOT_UTC_HOUR * 3600e3;
+  if (now.getTime() < slotToday + 5 * 60e3 || now.getTime() >= slotToday + 6 * 3600e3) return say(`check: outside the 6:05 pm-midnight Dubai window (${now.toISOString()}); doing nothing.`);
   if (!DRY) await YT.connect();
   const due = q.rows.filter((r) => L.sameDay(r.date, today) && !/PUBLISHED/.test(r.kind));
   const done = q.rows.filter((r) => L.sameDay(r.date, today) && /PUBLISHED/.test(r.kind));
@@ -71,8 +82,10 @@ async function check() {
   for (const row of due) {
     try {
       let id = row.videoId, v = id && !DRY ? await YT.getVideo(id) : null;
-      if (row.kind === 'APPROVED' || (id && !v && !DRY)) {
-        if (id) problems.push(`Video ${id} for row ${row.order} has disappeared from YouTube; uploading it again.`);
+      if (id && !v && !DRY) {
+        // never re-upload: a failed lookup once made the bot post Vault B and Vasco twice
+        problems.push(`Could not find video ${id} for row ${row.order} on YouTube. Not uploading again; check YouTube Studio.`); continue;
+      } else if (row.kind === 'APPROVED') {
         id = (await uploadRow(row, null)).id; v = null;
       } else if (v && v.privacy !== 'public' && !DRY) {
         say(`row ${row.order}: ${id} is still ${v.privacy}; making it public`);

@@ -1,13 +1,14 @@
 # Schedules approved Shorts on YouTube and checks each day's Short is live. No Claude tokens.
 #   09:00 and 14:00 Dubai: upload every APPROVED queue row as private with publish_at = its 6 pm Dubai slot, set the cover
-#   18:30 Dubai: today's Short must be public; re-set its cover, post the question comment, mark it PUBLISHED.
+#   18:20 and 19:50 Dubai: today's Short must be public (the check does nothing outside 6:05 pm-midnight Dubai, since GitHub can start runs hours late); re-set its cover, post the question comment, mark it PUBLISHED.
 # Anything wrong opens an issue in this repo (GitHub notifies the owner).
 name: Publish Shorts
 on:
   schedule:
     - cron: '0 5 * * *'
     - cron: '0 10 * * *'
-    - cron: '30 14 * * *'
+    - cron: '20 14 * * *'
+    - cron: '50 15 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -68,5 +69,5 @@ jobs:
       - name: Publish
         run: |
           MODE="${{ inputs.mode }}"
-          if [ -z "$MODE" ]; then [ "${{ github.event.schedule }}" = "30 14 * * *" ] && MODE=check || MODE=schedule; fi
+          if [ -z "$MODE" ]; then case "${{ github.event.schedule }}" in "20 14 * * *"|"50 15 * * *") MODE=check;; *) MODE=schedule;; esac; fi
           node automation/publish.mjs "$MODE"
