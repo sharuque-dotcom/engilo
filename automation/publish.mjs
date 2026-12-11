@@ -40,7 +40,8 @@ async function uploadRow(row, publishAt) {
 async function schedule() {
   if (!q.rows.some((r) => r.kind === 'APPROVED')) return say('No APPROVED rows to schedule.');
   if (!DRY) await YT.connect(); // a bad secret stops here, before any row is locked
-  for (const row of q.rows.filter((r) => r.kind === 'APPROVED')) {
+  // soonest slot first, so a same-day extra post never waits behind later rows (upload quota is ~4 a day)
+  for (const row of q.rows.filter((r) => r.kind === 'APPROVED').sort((x, y) => (x.date && y.date ? L.slotAt(x) - L.slotAt(y) : 0))) {
     if (!row.date) { problems.push(`Row ${row.order} is APPROVED but has no "publish <day> <Mon>" date.`); continue; }
     const slot = L.slotAt(row); // 6 pm Dubai, or the row's own extra-post time
     const late = slot.getTime() - now.getTime() < 15 * 60e3; // too close to (or past) 6 pm
