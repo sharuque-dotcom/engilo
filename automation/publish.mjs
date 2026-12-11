@@ -26,7 +26,10 @@ async function uploadRow(row, publishAt) {
   if (u.cover && !(await L.urlOk(u.cover))) { problems.push(`Cover ${row.cover} is missing on engilo; uploaded without it.`); u.cover = ''; }
   if (DRY) { say(`would upload row ${row.order} "${meta.title}" ${publishAt ? 'private until ' + publishAt : 'public now'}`); return { id: 'DRYRUN00000', cover: !!u.cover }; }
   // never double-post: if this title is already on the channel (public, private or scheduled), stop and report
-  const twin = (await YT.listMine()).find((v) => YT.sameTitle(v.title, meta.title));
+  let mine = [];
+  // a fresh APPROVED row (no video id yet) was never uploaded, so a failed channel listing must not block it
+  try { mine = await YT.listMine(); } catch (e) { if (row.videoId) throw e; problems.push(`Row ${row.order}: duplicate check skipped (${YT.redact(e.message).slice(0, 300)})`); }
+  const twin = mine.find((v) => YT.sameTitle(v.title, meta.title));
   if (twin) { const e = new Error(`"${meta.title}" is already on the channel as ${twin.id}; not uploading it again. Put that id in the queue row.`); e.safeToRetry = false; e.duplicate = twin.id; throw e; }
   // lock the row first so the Claude task (or a second run) can't upload it too
   L.setStatus(q, row, `UPLOADING by GitHub Actions ${now.toISOString().slice(0, 16)}Z: publish ${L.fmtDay(row.date || today)} ${row.date ? L.fmtTime(row) : '6 pm Dubai'}`); save(`Queue row ${row.order}: uploading`);

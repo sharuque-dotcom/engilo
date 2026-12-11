@@ -158,7 +158,7 @@ export async function listMine() {
   if (backend === 'zapier') {
     const res = await zap('read', '_zap_raw_request', 'youtube_make_api_get_request', { url, querystring: qs, fail_on_errors: 'true' });
     d = find(res, (o) => (Array.isArray(o.items) ? o : undefined));
-    if (!d) throw new Error('Channel video list came back empty or unreadable');
+    if (!d) throw new Error('Channel video list came back empty or unreadable: ' + redact(JSON.stringify(res)).slice(0, 400));
   } else d = await gapi('GET', `${url}?${new URLSearchParams(qs)}`);
   return (d.items || []).map((v) => ({ id: v.id?.videoId, title: v.snippet?.title }));
 }
