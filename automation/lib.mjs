@@ -9,6 +9,7 @@ export const ENGILO = path.resolve(process.env.ENGILO_DIR || '.'); // checkout o
 export const QUEUE = path.join(PIPE, 'content/malayalam/queue.md');
 export const PUBLISHED = path.join(PIPE, 'content/malayalam/published.md');
 export const RAW = 'https://raw.githubusercontent.com/sharuque-dotcom/engilo/main/';
+export const coverUrl = (row) => (/^https?:\/\//.test(row.cover) ? row.cover : RAW + row.cover); // a full URL is allowed too
 export const SLOT_UTC_HOUR = 14; // 6 pm Dubai (UTC+4, no daylight saving)
 
 export const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], ...opts }).trim();
@@ -28,7 +29,9 @@ export function parseDay(day, month, now = new Date()) {
   return c.sort((a, b) => Math.abs(a - now) - Math.abs(b - now))[0];
 }
 export const fmtDay = (d) => `${d.getUTCDate()} ${MON[d.getUTCMonth()][0].toUpperCase()}${MON[d.getUTCMonth()].slice(1)}`;
-export const slotISO = (d) => new Date(d.getTime() + SLOT_UTC_HOUR * 3600e3).toISOString().replace('.000Z', 'Z');
+export const slotISO = (d, hourUTC = SLOT_UTC_HOUR) => new Date(d.getTime() + hourUTC * 3600e3).toISOString().replace('.000Z', 'Z');
+export const slotAt = (row) => new Date(row.date.getTime() + (row.hourUTC ?? SLOT_UTC_HOUR) * 3600e3);
+export const fmtTime = (row) => { const h = (row.hourUTC ?? SLOT_UTC_HOUR) + 4, hh = Math.floor(h), mm = Math.round((h - hh) * 60); return `${hh % 12 || 12}${mm ? ':' + String(mm).padStart(2, '0') : ''} ${hh >= 12 ? 'pm' : 'am'} Dubai`; };
 export const sameDay = (a, b) => a && b && a.getTime() === b.getTime();
 
 // ---------- queue.md ----------
@@ -54,7 +57,11 @@ export function parseStatus(s) {
   const kind = (s.match(/^(APPROVED|SCHEDULED|PUBLISHED|REVIEW|RENDERING|UPLOADING|FAILED)/i) || [])[1]?.toUpperCase() || '';
   const pub = s.match(/publish(?:ed)? (\d{1,2}) ([A-Za-z]{3})/i) || s.match(/PUBLISHED (\d{1,2}) ([A-Za-z]{3})/i) || s.match(/until (\d{1,2}) ([A-Za-z]{3})/i);
   const id = (s.match(/\(([\w-]{11})[,)]/) || [])[1] || '';
-  return { kind, date: pub ? parseDay(pub[1], pub[2]) : null, videoId: id };
+  // optional extra-post time after the date, e.g. "publish 11 Dec 1 pm Dubai" or "1:30 pm Dubai"; default 6 pm
+  const tm = s.match(/publish(?:ed)? \d{1,2} [A-Za-z]{3}\w* (\d{1,2})(?::(\d{2}))? ?(am|pm) Dubai/i);
+  let hourUTC = SLOT_UTC_HOUR;
+  if (tm) { let h = Number(tm[1]) % 12 + (/pm/i.test(tm[3]) ? 12 : 0); hourUTC = h - 4 + Number(tm[2] || 0) / 60; }
+  return { kind, date: pub ? parseDay(pub[1], pub[2]) : null, videoId: id, hourUTC };
 }
 export function setStatus(q, row, status) {
   const cells = q.lines[row.line].split('|');

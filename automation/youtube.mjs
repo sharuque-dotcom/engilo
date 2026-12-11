@@ -79,15 +79,17 @@ async function zap(kind, action, toolName, params) {
   const text = (result?.content || []).map((c) => c.text || '').join('\n');
   // Zapier reported the action failed, so nothing was created and the row can safely be tried again
   if (result?.isError) { const e = new Error(redact(`Zapier ${action}: ${text.slice(0, 500)}`)); e.safeToRetry = true; throw e; }
-  let data; try { data = JSON.parse(text); } catch { data = text; }
+  let data; try { data = JSON.parse(text); } catch { data = parseLoose(text); }
   return data;
 }
 // Digs a value out of whatever shape Zapier returns (results arrays, nested objects, JSON strings).
+// Zapier now appends a line such as "Action run ID: run_x." after the JSON: parse up to the last closing brace
+function parseLoose(text) { const k = text.lastIndexOf('}'); if (k < 0) return text; try { return JSON.parse(text.slice(text.indexOf('{'), k + 1)); } catch { return text; } }
 function find(obj, test) {
   const seen = new Set(); const stack = [obj];
   while (stack.length) {
     let o = stack.pop();
-    if (typeof o === 'string') { try { o = JSON.parse(o); } catch { continue; } }
+    if (typeof o === 'string') { const p = parseLoose(o); if (typeof p === 'string') continue; o = p; }
     if (!o || typeof o !== 'object' || seen.has(o)) continue; seen.add(o);
     const hit = test(o); if (hit !== undefined) return hit;
     stack.push(...Object.values(o));
@@ -158,7 +160,7 @@ export async function listMine() {
   if (backend === 'zapier') {
     const res = await zap('read', '_zap_raw_request', 'youtube_make_api_get_request', { url, querystring: qs, fail_on_errors: 'true' });
     d = find(res, (o) => (Array.isArray(o.items) ? o : undefined));
-    if (!d) throw new Error('Channel video list came back empty or unreadable');
+    if (!d) throw new Error('Channel video list came back empty or unreadable: ' + redact(JSON.stringify(res)).slice(0, 400));
   } else d = await gapi('GET', `${url}?${new URLSearchParams(qs)}`);
   return (d.items || []).map((v) => ({ id: v.id?.videoId, title: v.snippet?.title }));
 }
