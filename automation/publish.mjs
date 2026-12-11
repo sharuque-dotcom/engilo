@@ -18,7 +18,7 @@ if (!YT.ready() && !DRY) { say('No YouTube backend configured yet (ZAPIER_MCP_UR
 
 const q = L.readQueue();
 const save = (msg) => { if (DRY) return say('would commit:', msg); L.writeQueue(q); L.commitPipeline(['content/malayalam/queue.md', 'content/malayalam/published.md'], msg); };
-const urls = (row) => ({ video: L.RAW + row.file, cover: row.cover ? L.RAW + row.cover : '' });
+const urls = (row) => ({ video: L.RAW + row.file, cover: row.cover ? L.coverUrl(row) : '' });
 
 async function uploadRow(row, publishAt) {
   const meta = L.readMeta(row); const u = urls(row);
@@ -98,7 +98,7 @@ async function check() {
         await YT.makePublic(id);
       } else if (!id) { problems.push(`Row ${row.order} is "${row.kind}" for today but has no video id: ${row.status.slice(0, 120)}`); continue; }
       const meta = L.readMeta(row); let cover = false, cmt = false;
-      if (row.cover && !DRY) { try { await YT.setCover(id, L.RAW + row.cover); cover = true; } catch (e) { problems.push(`Cover re-set for ${id} failed: ${e.message.slice(0, 200)}`); } }
+      if (row.cover && !DRY) { try { await YT.setCover(id, L.coverUrl(row)); cover = true; } catch (e) { problems.push(`Cover re-set for ${id} failed: ${e.message.slice(0, 200)}`); } }
       if (meta.pinnedComment && !DRY) { try { await YT.postComment(id, meta.pinnedComment); cmt = true; } catch (e) { problems.push(`Question comment on ${id} failed: ${e.message.slice(0, 200)}`); } }
       L.setStatus(q, row, `PUBLISHED ${L.fmtDay(today)} ${L.fmtTime(row)} (${id}, public, cover ${cover ? 're-set' : 'PENDING'}${cmt ? ', question comment posted (pin it in Studio)' : ''}; checked by GitHub Actions)`);
       if (!DRY) logPublished(row, id, `public 6 pm Dubai; cover ${cover ? 'set' : 'pending'}; checked by GitHub Actions`);
@@ -108,7 +108,7 @@ async function check() {
   // covers YouTube refused earlier (429) get another try
   for (const row of q.rows.filter((r) => r.videoId && r.cover && /cover PENDING/i.test(r.status))) {
     if (DRY) { say(`would retry cover for ${row.videoId}`); continue; }
-    try { await YT.setCover(row.videoId, L.RAW + row.cover); L.setStatus(q, row, row.status.replace(/cover PENDING( \([^)]*\))?/i, 'cover set')); save(`Queue row ${row.order}: cover set`); }
+    try { await YT.setCover(row.videoId, L.coverUrl(row)); L.setStatus(q, row, row.status.replace(/cover PENDING( \([^)]*\))?/i, 'cover set')); save(`Queue row ${row.order}: cover set`); }
     catch (e) { say(`cover retry ${row.videoId}: ${e.message.slice(0, 120)}`); }
   }
 }

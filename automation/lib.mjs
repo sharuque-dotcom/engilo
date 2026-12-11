@@ -9,6 +9,7 @@ export const ENGILO = path.resolve(process.env.ENGILO_DIR || '.'); // checkout o
 export const QUEUE = path.join(PIPE, 'content/malayalam/queue.md');
 export const PUBLISHED = path.join(PIPE, 'content/malayalam/published.md');
 export const RAW = 'https://raw.githubusercontent.com/sharuque-dotcom/engilo/main/';
+export const coverUrl = (row) => (/^https?:\/\//.test(row.cover) ? row.cover : RAW + row.cover); // a full URL is allowed too
 export const SLOT_UTC_HOUR = 14; // 6 pm Dubai (UTC+4, no daylight saving)
 
 export const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], ...opts }).trim();
