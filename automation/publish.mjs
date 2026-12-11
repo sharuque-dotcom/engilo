@@ -113,7 +113,19 @@ async function check() {
   }
 }
 
-try { await (mode === 'check' ? check() : schedule()); } catch (e) { problems.push(`${YT.redact(e.message).slice(0, 500)}. Nothing was uploaded and no row was changed. Fix: engilo → Settings → Secrets → Actions → ZAPIER_MCP_URL (see actions-setup.md).`); }
+// finish: rows that already have a video id but still say "cover PENDING" / "comment PENDING" (any time of day; used after an extra post)
+async function finish() {
+  const rows = q.rows.filter((r) => r.videoId && /cover PENDING|comment PENDING/i.test(r.status)); if (!rows.length) return say('finish: nothing pending.');
+  if (!DRY) await YT.connect();
+  for (const row of rows) {
+    if (DRY) { say(`would finish row ${row.order} (${row.videoId})`); continue; }
+    let st = row.status;
+    if (/cover PENDING/i.test(st) && row.cover) { try { await YT.setCover(row.videoId, L.coverUrl(row)); st = st.replace(/cover PENDING/i, 'cover set'); } catch (e) { problems.push(`Cover for ${row.videoId}: ${e.message.slice(0, 200)}`); } }
+    if (/comment PENDING/i.test(st)) { try { const meta = L.readMeta(row); if (meta.pinnedComment) await YT.postComment(row.videoId, meta.pinnedComment); st = st.replace(/comment PENDING/i, 'question comment posted (pin it in Studio)'); } catch (e) { problems.push(`Comment on ${row.videoId}: ${e.message.slice(0, 200)}`); } }
+    if (st !== row.status) { L.setStatus(q, row, st); save(`Queue row ${row.order}: ${st.slice(0, 60)}`); }
+  }
+}
+try { await (mode === 'check' ? check() : mode === 'finish' ? finish() : schedule()); } catch (e) { problems.push(`${YT.redact(e.message).slice(0, 500)}. Nothing was uploaded and no row was changed. Fix: engilo → Settings → Secrets → Actions → ZAPIER_MCP_URL (see actions-setup.md).`); }
 if (problems.length) {
   console.log('\nPROBLEMS:\n- ' + problems.map(YT.redact).join('\n- '));
   problems.forEach((p, i) => { problems[i] = YT.redact(p); });

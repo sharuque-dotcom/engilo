@@ -79,15 +79,17 @@ async function zap(kind, action, toolName, params) {
   const text = (result?.content || []).map((c) => c.text || '').join('\n');
   // Zapier reported the action failed, so nothing was created and the row can safely be tried again
   if (result?.isError) { const e = new Error(redact(`Zapier ${action}: ${text.slice(0, 500)}`)); e.safeToRetry = true; throw e; }
-  let data; try { data = JSON.parse(text); } catch { data = text; }
+  let data; try { data = JSON.parse(text); } catch { data = parseLoose(text); }
   return data;
 }
 // Digs a value out of whatever shape Zapier returns (results arrays, nested objects, JSON strings).
+// Zapier now appends a line such as "Action run ID: run_x." after the JSON: parse up to the last closing brace
+function parseLoose(text) { const k = text.lastIndexOf('}'); if (k < 0) return text; try { return JSON.parse(text.slice(text.indexOf('{'), k + 1)); } catch { return text; } }
 function find(obj, test) {
   const seen = new Set(); const stack = [obj];
   while (stack.length) {
     let o = stack.pop();
-    if (typeof o === 'string') { try { o = JSON.parse(o); } catch { continue; } }
+    if (typeof o === 'string') { const p = parseLoose(o); if (typeof p === 'string') continue; o = p; }
     if (!o || typeof o !== 'object' || seen.has(o)) continue; seen.add(o);
     const hit = test(o); if (hit !== undefined) return hit;
     stack.push(...Object.values(o));
