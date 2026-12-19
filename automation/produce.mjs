@@ -7,7 +7,7 @@
 //              full render, cover, push video + cover + metadata to engilo main, add a REVIEW row to the queue,
 //              and open a review issue for the owner. Commenting "approve" on the issue queues it (approve.mjs).
 //              Changing the episode after that re-renders it and asks for review again (until it is scheduled).
-// auto.json: { "render": false, "slug": "porotta", "cover": { "t": 3.2, "l1": "...", "l2": "...", "big": "?", "l3": "..." },
+// auto.json: { "render": false, "publish": "3 Jan" (daily auto run: skip review, queue APPROVED for that day), "coverFile": "thumb.jpg", "slug": "porotta", "cover": { "t": 3.2, "l1": "...", "l2": "...", "big": "?", "l3": "..." },
 //              "plateProvider": "gemini" | "cloudflare", "workers": 3 }
 import { readFileSync, writeFileSync, existsSync, readdirSync, copyFileSync, mkdirSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -101,7 +101,11 @@ async function produce(ep) {
 
   // cover: a clean frame + the Engilo headline layout (pipeline/cover.html)
   let coverPng = null;
-  if (auto.cover?.l1) {
+  if (auto.coverFile && existsSync(path.join(ep, auto.coverFile))) {
+    // a ready-made cover (the daily auto run makes one with a Gemini image model); YouTube wants a JPEG under 2 MB
+    coverPng = path.join(EPREPO, 'build', name, 'cover.jpg'); mkdirSync(path.dirname(coverPng), { recursive: true });
+    L.run('ffmpeg', ['-y', '-v', 'error', '-i', path.join(ep, auto.coverFile), '-vf', "scale='min(1080,iw*1920/ih)':-2", '-q:v', '3', coverPng]);
+  } else if (auto.cover?.l1) {
     const t = auto.cover.t ?? 2;
     L.run('node', ['pipeline/render.mjs', rel, '--stills', String(t), '--clean', ...plates], { cwd: EPREPO });
     coverPng = path.join(EPREPO, 'build', name, 'cover.png');
@@ -129,6 +133,17 @@ async function produce(ep) {
   const stat = L.git(E, 'show', '--name-status', '--format=', 'HEAD');
   if (stat.split('\n').some((l) => /^D/.test(l))) throw new Error('engilo commit would delete files; refusing:\n' + stat);
   for (let i = 0; i < 4; i++) { try { L.git(E, 'push', '-q', 'origin', 'HEAD:main'); break; } catch { L.git(E, 'pull', '-q', '--rebase', 'origin', 'main'); } }
+
+  // daily auto run: the owner handed the channel over (19 Dec 2026), so the episode carries its own slot and skips review
+  if (auto.publish && (!row || st.rendered?.auto)) {
+    const status = `APPROVED: publish ${auto.publish} 6 pm Dubai (made by the daily auto run)`;
+    if (row) L.setStatus(q, row, status); else row = L.addRow(q, { episode: `${rel} (${meta.title.replace(/\|/g, '/')}; youtube.json in that folder, code on branch ${BRANCH})`, file, cover, status });
+    L.writeQueue(q);
+    L.commitPipeline(['content/malayalam/queue.md'], `Queue row ${row.order}: ${file} auto-approved for ${auto.publish}`);
+    st.rendered = { hash, order: row.order, file, cover, auto: true, at: new Date().toISOString() };
+    saveState(); commitEpisode(ep, `rendered ${file}, queued for ${auto.publish}`);
+    return;
+  }
 
   // review issue + queue row
   const blob = `https://github.com/sharuque-dotcom/engilo/blob/main/${file}`;

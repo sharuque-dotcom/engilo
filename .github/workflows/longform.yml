@@ -15,8 +15,13 @@ on:
         description: Number of parallel chunks
         required: false
         default: '8'
+      publish_at:
+        description: 'Daily auto run: go-public time, ISO UTC (e.g. 2027-01-15T14:00:00Z). Set = upload + schedule + cover right after the render'
+        required: false
+        default: ''
 permissions:
-  contents: read
+  contents: write
+  actions: read
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -104,3 +109,47 @@ jobs:
           name: longform-video
           path: final/*.mp4
           retention-days: 30
+  upload:
+    # only for the daily auto run (publish_at given): release asset (public URL for Zapier), upload private with publish_at, cover
+    needs: join
+    if: ${{ inputs.publish_at != '' }}
+    runs-on: ubuntu-latest
+    env:
+      ZAPIER_MCP_URL: ${{ secrets.ZAPIER_MCP_URL }}
+      ZAPIER_MCP_TOKEN: ${{ secrets.ZAPIER_MCP_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            /automation/
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: sharuque-dotcom/youtube-animation
+          ref: ${{ inputs.branch }}
+          token: ${{ secrets.ENGILO_BOT_TOKEN }}
+          path: pipeline
+          sparse-checkout: ${{ inputs.episode }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          name: longform-video
+          path: video
+      - name: Release assets (public URLs)
+        run: |
+          EP='${{ inputs.episode }}'; F=$(ls video/*.mp4 | head -1); TAG="longform-$(basename "$EP")-${{ github.run_id }}"
+          FILES=("$F")
+          T=$(ls pipeline/$EP/thumb.* 2>/dev/null | head -1 || true)
+          if [ -n "$T" ]; then ffmpeg -y -v error -i "$T" -vf "scale='min(1280,iw)':-2" -q:v 3 video/cover.jpg; FILES+=(video/cover.jpg); fi
+          gh release create "$TAG" "${FILES[@]}" --title "$TAG" --notes "Long-form video file for the YouTube upload."
+          echo "VIDEO_URL=https://github.com/${{ github.repository }}/releases/download/$TAG/$(basename "$F")" >> "$GITHUB_ENV"
+          [ -n "$T" ] && echo "COVER_URL=https://github.com/${{ github.repository }}/releases/download/$TAG/cover.jpg" >> "$GITHUB_ENV" || true
+      - name: Upload, schedule, cover
+        env:
+          META: pipeline/${{ inputs.episode }}/youtube.json
+          PUBLISH_AT: ${{ inputs.publish_at }}
+        run: node automation/longform-upload.mjs
