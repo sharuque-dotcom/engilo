@@ -1,0 +1,47 @@
+# Removes a Short's mp4 from this repo once it is on YouTube (public or scheduled). Runs after every "Publish Shorts" run.
+# Kept apart from publish.yml so a problem here can never stop or repeat an upload. See automation/cleanup.mjs.
+name: Remove uploaded videos
+on:
+  workflow_run:
+    workflows: [Publish Shorts]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print only, change nothing (true/false)
+        default: 'false'
+permissions:
+  contents: write
+concurrency:
+  group: cleanup
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PIPELINE_DIR: pipeline-main
+      ENGILO_DIR: .
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ZAPIER_MCP_URL: ${{ secrets.ZAPIER_MCP_URL }}
+      ZAPIER_MCP_TOKEN: ${{ secrets.ZAPIER_MCP_TOKEN }}
+      DRY_RUN: ${{ inputs.dry_run == 'true' && '1' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /automation/
+      - uses: actions/checkout@v4
+        with:
+          repository: sharuque-dotcom/youtube-animation
+          token: ${{ secrets.ENGILO_BOT_TOKEN }}
+          path: pipeline-main
+          sparse-checkout: content/malayalam
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Remove videos that are on YouTube
+        run: node automation/cleanup.mjs

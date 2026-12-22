@@ -140,7 +140,7 @@ export async function setCover(videoId, coverUrl) {
   return gapi('POST', `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${videoId}&uploadType=media`, img, { 'content-type': coverUrl.endsWith('.png') ? 'image/png' : 'image/jpeg' });
 }
 
-// -> { id, privacy, publishAt, uploadStatus, thumb } or null when the video does not exist
+// -> { id, privacy, publishAt, uploadStatus, title, publishedAt, mine } or null when the video does not exist
 export async function getVideo(videoId) {
   const url = `https://www.googleapis.com/youtube/v3/videos`;
   let d;
@@ -149,7 +149,7 @@ export async function getVideo(videoId) {
     d = find(res, (o) => (Array.isArray(o.items) ? o : undefined)) || { items: [] };
   } else d = await gapi('GET', `${url}?part=status,snippet&id=${videoId}`);
   const v = d.items?.[0]; if (!v) return null;
-  return { id: v.id, privacy: v.status?.privacyStatus, publishAt: v.status?.publishAt, uploadStatus: v.status?.uploadStatus, title: v.snippet?.title };
+  return { id: v.id, privacy: v.status?.privacyStatus, publishAt: v.status?.publishAt, uploadStatus: v.status?.uploadStatus, title: v.snippet?.title, publishedAt: v.snippet?.publishedAt, mine: v.snippet?.channelId === CHANNEL };
 }
 
 // Every video on the channel, private and scheduled ones included: [{ id, title }]
