@@ -1,0 +1,72 @@
+# Path-traced ("cine") render for Engilo: Shorts and long-forms made with pipeline/cine in youtube-animation.
+# Frames render in parallel jobs, then captions + sound are added once. Never touches the queue by itself.
+# Start: Actions -> Render cine -> Run workflow. Result: artifact "cine-video" (and "cine-frames" for re-captioning).
+name: Render cine
+run-name: Cine ${{ inputs.episode }} (${{ inputs.branch }}, ${{ inputs.scale }}%)
+on:
+  workflow_dispatch:
+    inputs:
+      branch: { description: youtube-animation branch, required: true }
+      episode: { description: 'Episode folder, e.g. episodes/ml-hanno', required: true }
+      parts: { description: Parallel jobs (max 20), required: false, default: '20' }
+      scale: { description: Render size in percent of full HD (75 = final, 35 = draft), required: false, default: '75' }
+      samples: { description: Light samples per pixel (32 = final, 10 = draft), required: false, default: '32' }
+      every: { description: Render every Nth frame (1 = final), required: false, default: '1' }
+permissions: { contents: read }
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs: { idx: '${{ steps.p.outputs.idx }}' }
+    steps:
+      - id: p
+        env: { N: '${{ inputs.parts }}' }
+        run: python3 -c "import json,os;print('idx='+json.dumps(list(range(int(os.environ['N'])))))" >> "$GITHUB_OUTPUT"
+  part:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy: { fail-fast: false, matrix: { i: '${{ fromJSON(needs.plan.outputs.idx) }}' } }
+    env: { EP: '${{ inputs.episode }}', N: '${{ inputs.parts }}', I: '${{ matrix.i }}', SC: '${{ inputs.scale }}', SA: '${{ inputs.samples }}', EV: '${{ inputs.every }}' }
+    steps:
+      - &checkout
+        uses: actions/checkout@v4
+        with:
+          repository: sharuque-dotcom/youtube-animation
+          ref: ${{ inputs.branch }}
+          token: ${{ secrets.ENGILO_BOT_TOKEN }}
+          sparse-checkout: |
+            pipeline
+            content/music
+            content/assets/cad3d
+            ${{ inputs.episode }}
+      - uses: actions/cache@v4
+        with: { path: content/assets/polyhaven, key: 'polyhaven-${{ inputs.episode }}-${{ matrix.i }}-${{ github.run_id }}', restore-keys: 'polyhaven-${{ inputs.episode }}-' }
+      - &tools
+        name: Blender (python module), ffmpeg
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg libegl1 libgl1 libxkbcommon0 libxi6 libxxf86vm1 libxfixes3 libsm6 >/dev/null
+          pipx install -q uv && uv venv -q --python 3.13 .venv && uv pip install -q --python .venv/bin/python -r pipeline/cine/requirements.txt
+          python3 pipeline/tts.py "$EP"
+      - name: Render frames
+        run: |
+          set -o pipefail
+          .venv/bin/python pipeline/cine/render.py "$EP" --part "$I/$N" --scale "$SC" --samples "$SA" --every "$EV" 2>&1 | grep --line-buffered -E "^[0-9]+ |built|Error|error|Traceback|File"
+          ls build/$(basename "$EP")/frames | wc -l
+      - uses: actions/upload-artifact@v4
+        with: { name: 'frames-${{ matrix.i }}', path: 'build/*/frames/*.jpg', retention-days: 5, compression-level: 0, if-no-files-found: warn }
+  join:
+    needs: part
+    runs-on: ubuntu-latest
+    env: { EP: '${{ inputs.episode }}' }
+    steps:
+      - *checkout
+      - *tools
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'frames-*', path: got, merge-multiple: true }
+      - name: Captions, sound, video
+        run: |
+          B=build/$(basename "$EP"); mkdir -p "$B/frames"; find got -name '*.jpg' -exec mv {} "$B/frames/" \;
+          .venv/bin/python pipeline/cine/render.py "$EP" --finish
+          mkdir -p final && mv "$B/video.mp4" "final/$(basename "$EP").mp4"; ffprobe -v error -show_entries format=duration,size -of csv=p=0 final/*.mp4
+      - uses: actions/upload-artifact@v4
+        with: { name: cine-video, path: 'final/*.mp4', retention-days: 30 }
