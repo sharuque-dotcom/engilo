@@ -10,7 +10,7 @@ on:
       episode: { description: 'Episode folder, e.g. episodes/ml-hanno', required: true }
       parts: { description: Parallel jobs (max 20), required: false, default: '20' }
       scale: { description: Render size in percent of full HD (75 = final, 35 = draft), required: false, default: '75' }
-      samples: { description: Light samples per pixel (32 = final, 10 = draft), required: false, default: '32' }
+      samples: { description: Light samples per pixel (14 = final, 8 = draft), required: false, default: '14' }
       every: { description: Render every Nth frame (1 = final), required: false, default: '1' }
 permissions: { contents: read }
 jobs:
