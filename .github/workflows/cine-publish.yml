@@ -1,0 +1,64 @@
+# Schedules a finished cine video on YouTube (private + publish time) with its cover. Takes the mp4 from a "Render cine"
+# run, puts it on a GitHub release (public URL for Zapier), then uploads through Zapier. Works for Shorts and long-forms.
+# Run it once per video: a second run uploads a second copy.
+name: Schedule cine video
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Pipeline (youtube-animation) branch with the episode
+        required: true
+      episode:
+        description: Episode folder (holds youtube.json), e.g. episodes/ml-hanno
+        required: true
+      run_id:
+        description: Run id whose cine-video artifact is the final video
+        required: true
+      publish_at:
+        description: Go-public time, ISO UTC (empty = publishAt in youtube.json)
+        required: false
+permissions:
+  contents: write
+  actions: read
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    env:
+      ZAPIER_MCP_URL: ${{ secrets.ZAPIER_MCP_URL }}
+      ZAPIER_MCP_TOKEN: ${{ secrets.ZAPIER_MCP_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            /automation/
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: sharuque-dotcom/youtube-animation
+          ref: ${{ inputs.branch }}
+          token: ${{ secrets.ENGILO_BOT_TOKEN }}
+          path: pipeline
+          sparse-checkout: ${{ inputs.episode }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: cine-video
+          path: video
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Release asset (public URL)
+        run: |
+          EP='${{ inputs.episode }}'; F=$(ls video/*.mp4 | head -1); TAG="cine-$(basename "$EP")-${{ inputs.run_id }}"; FILES=("$F")
+          if [ -f "pipeline/$EP/thumb.jpg" ]; then cp "pipeline/$EP/thumb.jpg" video/cover.jpg; FILES+=(video/cover.jpg); fi
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" "${FILES[@]}" --title "$TAG" --notes "Video file for the YouTube upload."
+          U="https://github.com/${{ github.repository }}/releases/download/$TAG"
+          echo "VIDEO_URL=$U/$(basename "$F")" >> "$GITHUB_ENV"
+          [ -f video/cover.jpg ] && echo "COVER_URL=$U/cover.jpg" >> "$GITHUB_ENV" || true
+      - name: Upload and schedule
+        env:
+          META: pipeline/${{ inputs.episode }}/youtube.json
+          PUBLISH_AT: ${{ inputs.publish_at }}
+        run: node automation/longform-upload.mjs
