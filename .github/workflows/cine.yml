@@ -13,7 +13,7 @@ on:
       samples: { description: Light samples per pixel (14 = final, 8 = draft), required: false, default: '14' }
       every: { description: Render every Nth frame (1 = final), required: false, default: '1' }
       frames: { description: 'Re-render only these frames, e.g. 718-762 (end not included). Needs base_run', required: false, default: '' }
-      base_run: { description: 'Run id of the earlier full render that supplies all other frames', required: false, default: '' }
+      base_run: { description: 'Run id(s) of earlier renders that supply all other frames, oldest first, separated by spaces', required: false, default: '' }
 permissions: { contents: read, actions: read }
 jobs:
   plan:
@@ -63,15 +63,17 @@ jobs:
     steps:
       - *checkout
       - *tools
-      - if: inputs.base_run != ''
-        uses: actions/download-artifact@v4
-        with: { pattern: 'frames-*', path: base, merge-multiple: true, run-id: '${{ inputs.base_run }}', github-token: '${{ github.token }}' }
+      - name: Frames of earlier runs (later ones win)
+        if: inputs.base_run != ''
+        env: { GH_TOKEN: '${{ github.token }}', BASE: '${{ inputs.base_run }}' }
+        run: |
+          B=build/$(basename "$EP"); mkdir -p "$B/frames"
+          for r in $BASE; do gh run download "$r" -R "$GITHUB_REPOSITORY" -p 'frames-*' -D "base/$r"; find "base/$r" -name '*.jpg' -exec mv -f {} "$B/frames/" \;; done
       - uses: actions/download-artifact@v4
         with: { pattern: 'frames-*', path: got, merge-multiple: true }
       - name: Captions, sound, video
         run: |
-          B=build/$(basename "$EP"); mkdir -p "$B/frames" base; find base -name '*.jpg' -exec mv {} "$B/frames/" \;
-          find got -name '*.jpg' -exec mv {} "$B/frames/" \;
+          B=build/$(basename "$EP"); mkdir -p "$B/frames"; find got -name '*.jpg' -exec mv -f {} "$B/frames/" \;; ls "$B/frames" | wc -l
           .venv/bin/python pipeline/cine/render.py "$EP" --finish
           mkdir -p final && mv "$B/video.mp4" "final/$(basename "$EP").mp4"; ffprobe -v error -show_entries format=duration,size -of csv=p=0 final/*.mp4
       - uses: actions/upload-artifact@v4
