@@ -12,7 +12,9 @@ on:
       scale: { description: Render size in percent of full HD (75 = final, 35 = draft), required: false, default: '75' }
       samples: { description: Light samples per pixel (14 = final, 8 = draft), required: false, default: '14' }
       every: { description: Render every Nth frame (1 = final), required: false, default: '1' }
-permissions: { contents: read }
+      frames: { description: 'Re-render only these frames, e.g. 718-762 (end not included). Needs base_run', required: false, default: '' }
+      base_run: { description: 'Run id of the earlier full render that supplies all other frames', required: false, default: '' }
+permissions: { contents: read, actions: read }
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -26,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     strategy: { fail-fast: false, matrix: { i: '${{ fromJSON(needs.plan.outputs.idx) }}' } }
-    env: { EP: '${{ inputs.episode }}', N: '${{ inputs.parts }}', I: '${{ matrix.i }}', SC: '${{ inputs.scale }}', SA: '${{ inputs.samples }}', EV: '${{ inputs.every }}' }
+    env: { EP: '${{ inputs.episode }}', N: '${{ inputs.parts }}', I: '${{ matrix.i }}', SC: '${{ inputs.scale }}', SA: '${{ inputs.samples }}', EV: '${{ inputs.every }}', FR: '${{ inputs.frames }}' }
     steps:
       - &checkout
         uses: actions/checkout@v4
@@ -50,7 +52,7 @@ jobs:
       - name: Render frames
         run: |
           set -o pipefail
-          .venv/bin/python pipeline/cine/render.py "$EP" --part "$I/$N" --scale "$SC" --samples "$SA" --every "$EV" 2>&1 | grep --line-buffered -E "^[0-9]+ |built|Error|error|Traceback|File"
+          .venv/bin/python pipeline/cine/render.py "$EP" --part "$I/$N" --scale "$SC" --samples "$SA" --every "$EV" ${FR:+--frames "$FR"} 2>&1 | grep --line-buffered -E "^[0-9]+ |built|Error|error|Traceback|File"
           ls build/$(basename "$EP")/frames | wc -l
       - uses: actions/upload-artifact@v4
         with: { name: 'frames-${{ matrix.i }}', path: 'build/*/frames/*.jpg', retention-days: 5, compression-level: 0, if-no-files-found: warn }
@@ -61,11 +63,15 @@ jobs:
     steps:
       - *checkout
       - *tools
+      - if: inputs.base_run != ''
+        uses: actions/download-artifact@v4
+        with: { pattern: 'frames-*', path: base, merge-multiple: true, run-id: '${{ inputs.base_run }}', github-token: '${{ github.token }}' }
       - uses: actions/download-artifact@v4
         with: { pattern: 'frames-*', path: got, merge-multiple: true }
       - name: Captions, sound, video
         run: |
-          B=build/$(basename "$EP"); mkdir -p "$B/frames"; find got -name '*.jpg' -exec mv {} "$B/frames/" \;
+          B=build/$(basename "$EP"); mkdir -p "$B/frames" base; find base -name '*.jpg' -exec mv {} "$B/frames/" \;
+          find got -name '*.jpg' -exec mv {} "$B/frames/" \;
           .venv/bin/python pipeline/cine/render.py "$EP" --finish
           mkdir -p final && mv "$B/video.mp4" "final/$(basename "$EP").mp4"; ffprobe -v error -show_entries format=duration,size -of csv=p=0 final/*.mp4
       - uses: actions/upload-artifact@v4
