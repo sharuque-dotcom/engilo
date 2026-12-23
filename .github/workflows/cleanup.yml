@@ -1,4 +1,4 @@
-# Removes a Short's mp4 from this repo once it is on YouTube (public or scheduled). Runs after every "Publish Shorts" run.
+# Removes a video's mp4 from this repo (main, or its release) once it is on YouTube (public or scheduled). Runs after every "Publish Shorts" run.
 # Kept apart from publish.yml so a problem here can never stop or repeat an upload. See automation/cleanup.mjs.
 name: Remove uploaded videos
 on:
