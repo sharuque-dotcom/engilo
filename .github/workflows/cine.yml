@@ -1,3 +1,4 @@
+# Branch heroes-render: as cine.yml on main, but at most 17 machines at once and no join (the heroes film and Shorts are joined elsewhere).
 # Path-traced ("cine") render for Engilo: Shorts and long-forms made with pipeline/cine in youtube-animation.
 # Frames render in parallel jobs, then captions + sound are added once. Never touches the queue by itself.
 # Start: Actions -> Render cine -> Run workflow. Result: artifact "cine-video" (and "cine-frames" for re-captioning).
@@ -27,11 +28,10 @@ jobs:
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 350
-    strategy: { fail-fast: false, matrix: { i: '${{ fromJSON(needs.plan.outputs.idx) }}' } }
+    strategy: { fail-fast: false, max-parallel: 17, matrix: { i: '${{ fromJSON(needs.plan.outputs.idx) }}' } }
     env: { EP: '${{ inputs.episode }}', N: '${{ inputs.parts }}', I: '${{ matrix.i }}', SC: '${{ inputs.scale }}', SA: '${{ inputs.samples }}', EV: '${{ inputs.every }}', FR: '${{ inputs.frames }}' }
     steps:
-      - &checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           repository: sharuque-dotcom/youtube-animation
           ref: ${{ inputs.branch }}
@@ -41,10 +41,9 @@ jobs:
             content/music
             content/assets/cad3d
             ${{ inputs.episode }}
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with: { path: content/assets/polyhaven, key: 'polyhaven-${{ inputs.episode }}-${{ matrix.i }}-${{ github.run_id }}', restore-keys: 'polyhaven-${{ inputs.episode }}-' }
-      - &tools
-        name: Blender (python module), ffmpeg
+      - name: Blender (python module), ffmpeg
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg libegl1 libgl1 libxkbcommon0 libxi6 libxxf86vm1 libxfixes3 libsm6 >/dev/null
           pipx install -q uv && uv venv -q --python 3.13 .venv && uv pip install -q --python .venv/bin/python -r pipeline/cine/requirements.txt
@@ -55,26 +54,4 @@ jobs:
           .venv/bin/python pipeline/cine/render.py "$EP" --part "$I/$N" --scale "$SC" --samples "$SA" --every "$EV" ${FR:+--frames "$FR"} 2>&1 | grep --line-buffered -E "^[0-9]+ |built|Error|error|Traceback|File"
           ls build/$(basename "$EP")/frames | wc -l
       - uses: actions/upload-artifact@v4
-        with: { name: 'frames-${{ matrix.i }}', path: 'build/*/frames/*.jpg', retention-days: 5, compression-level: 0, if-no-files-found: warn }
-  join:
-    needs: part
-    runs-on: ubuntu-latest
-    env: { EP: '${{ inputs.episode }}' }
-    steps:
-      - *checkout
-      - *tools
-      - name: Frames of earlier runs (later ones win)
-        if: inputs.base_run != ''
-        env: { GH_TOKEN: '${{ github.token }}', BASE: '${{ inputs.base_run }}' }
-        run: |
-          B=build/$(basename "$EP"); mkdir -p "$B/frames"
-          for r in $BASE; do gh run download "$r" -R "$GITHUB_REPOSITORY" -p 'frames-*' -D "base/$r"; find "base/$r" -name '*.jpg' -exec mv -f {} "$B/frames/" \;; done
-      - uses: actions/download-artifact@v4
-        with: { pattern: 'frames-*', path: got, merge-multiple: true }
-      - name: Captions, sound, video
-        run: |
-          B=build/$(basename "$EP"); mkdir -p "$B/frames"; find got -name '*.jpg' -exec mv -f {} "$B/frames/" \;; ls "$B/frames" | wc -l
-          .venv/bin/python pipeline/cine/render.py "$EP" --finish
-          mkdir -p final && mv "$B/video.mp4" "final/$(basename "$EP").mp4"; ffprobe -v error -show_entries format=duration,size -of csv=p=0 final/*.mp4
-      - uses: actions/upload-artifact@v4
-        with: { name: cine-video, path: 'final/*.mp4', retention-days: 30 }
+        with: { name: 'frames-${{ matrix.i }}', path: 'build/*/frames/*.jpg', retention-days: 10, compression-level: 0, if-no-files-found: warn }
